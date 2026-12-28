@@ -89,12 +89,16 @@ void send_http(int fd, int status, const std::string& status_text,
 
 HttpServer::HttpServer(uint16_t port,
                        std::filesystem::path bdb_path,
-                       std::filesystem::path web_root)
-    : port_(port), bdb_path_(std::move(bdb_path)), web_root_(std::move(web_root)) {
+                       std::filesystem::path web_root,
+                       uint16_t gossip_port)
+    : port_(port),
+      bdb_path_(std::move(bdb_path)),
+      web_root_(std::move(web_root)),
+      gossip_(gossip_port) {
     if (!BdbStorage::load_feed(bdb_path_, store_)) {
         const Ed25519Keypair genesis_kp = Crypto::generate_ed25519_keypair();
         const std::string genesis_content =
-            "Welcome to BriansFreeSpeechPlace — Ed25519 signed & IGDC compressed in BriansDB (.bdb).";
+            "Welcome to BriansFreeSpeechPlace — Ed25519 signed, LAN-gossiped & IGDC compressed.";
         const std::string msg = Crypto::canonical_post_message(
             genesis_kp.public_key_hex, "", genesis_content);
         const std::string sig = Crypto::sign_ed25519(genesis_kp.private_key_hex, msg);
@@ -111,19 +115,36 @@ HttpServer::HttpServer(uint16_t port,
     }
 }
 
+void HttpServer::on_gossip_post(const Post& post) {
+    std::lock_guard<std::mutex> lock(store_mutex_);
+    const auto existing = store_.fetch_recent(100000);
+    for (const auto& p : existing) {
+        if (p.signature == post.signature) return;
+    }
+    if (store_.append_post(post)) {
+        BdbStorage::save_feed(bdb_path_, store_.fetch_recent(100000));
+        std::cout << "[LAN Gossip] Replicated verified post " << post.post_id << "\n";
+    }
+}
+
 std::string HttpServer::build_feed_json() {
     std::lock_guard<std::mutex> lock(store_mutex_);
-    const auto posts = store_.fetch_recent(100);
+    const auto posts = store_.fetch_recent(250);
     std::ostringstream oss;
-    oss << "{\"channel\":\"bfsp://feed\",\"count\":" << posts.size() << ",\"posts\":[";
+    oss << "{\"channel\":\"bfsp://feed\",\"gossip\":\"239.255.9.15\",\"count\":" << posts.size() << ",\"posts\":[";
     for (std::size_t i = 0; i < posts.size(); ++i) {
         const auto& p = posts[posts.size() - 1 - i];
+        std::size_t replies = 0;
+        for (const auto& candidate : posts) {
+            if (candidate.reply_to_id == p.post_id) ++replies;
+        }
         if (i > 0) oss << ",";
         oss << "{"
             << "\"post_id\":\"" << json_escape(p.post_id) << "\","
             << "\"author_pubkey\":\"" << json_escape(p.author_pubkey) << "\","
             << "\"timestamp_utc\":" << p.timestamp_utc << ","
             << "\"reply_to_id\":\"" << json_escape(p.reply_to_id) << "\","
+            << "\"reply_count\":" << replies << ","
             << "\"content\":\"" << json_escape(p.content) << "\","
             << "\"signature\":\"" << json_escape(p.signature) << "\""
             << "}";
@@ -153,21 +174,25 @@ bool HttpServer::handle_new_post(const std::string& body, std::string& out_respo
     const int64_t ts = std::chrono::duration_cast<std::chrono::seconds>(
         now.time_since_epoch()).count();
 
-    std::lock_guard<std::mutex> lock(store_mutex_);
-    const std::size_t next_idx = store_.fetch_recent(100000).size() + 1;
-    char id_buf[32];
-    std::snprintf(id_buf, sizeof(id_buf), "post_%04zu", next_idx);
-
-    Post post{id_buf, author, ts, reply_to, content, sig};
-    if (!store_.append_post(post)) return false;
-
+    Post post{};
     BdbStorageStats stats{};
-    if (!BdbStorage::save_feed(bdb_path_, store_.fetch_recent(100000), &stats)) {
-        return false;
+    {
+        std::lock_guard<std::mutex> lock(store_mutex_);
+        const std::size_t next_idx = store_.fetch_recent(100000).size() + 1;
+        char id_buf[32];
+        std::snprintf(id_buf, sizeof(id_buf), "post_%04zu", next_idx);
+
+        post = Post{id_buf, author, ts, reply_to, content, sig};
+        if (!store_.append_post(post)) return false;
+        if (!BdbStorage::save_feed(bdb_path_, store_.fetch_recent(100000), &stats)) {
+            return false;
+        }
     }
 
+    gossip_.broadcast_post(post);
+
     std::ostringstream oss;
-    oss << "{\"ok\":true,\"verified\":true,\"post_id\":\"" << id_buf << "\","
+    oss << "{\"ok\":true,\"verified\":true,\"gossiped\":true,\"post_id\":\"" << post.post_id << "\","
         << "\"raw_bytes\":" << stats.raw_bytes << ","
         << "\"compressed_bytes\":" << stats.compressed_bytes << "}";
     out_response_json = oss.str();
@@ -233,6 +258,8 @@ void HttpServer::handle_client(int client_fd) {
 }
 
 bool HttpServer::run() {
+    gossip_.start([this](const Post& post) { on_gossip_post(post); });
+
     int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) return false;
 
@@ -255,6 +282,7 @@ bool HttpServer::run() {
 
     std::cout << "BriansFreeSpeechPlace node live at http://127.0.0.1:" << port_ << "\n"
               << "  Feed API (bfsp://feed): http://127.0.0.1:" << port_ << "/api/feed\n"
+              << "  LAN Gossip Multicast:   " << LanGossip::kMulticastGroup << ":" << LanGossip::kDefaultPort << "\n"
               << "  Archive:                " << bdb_path_ << " (Ed25519 verified)\n";
 
     while (true) {

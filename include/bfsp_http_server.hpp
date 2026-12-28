@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 
+#include "bfsp_gossip.hpp"
 #include "bfsp_post.hpp"
 #include <cstdint>
 #include <filesystem>
@@ -13,12 +14,14 @@ class HttpServer {
 public:
     HttpServer(uint16_t port,
                std::filesystem::path bdb_path,
-               std::filesystem::path web_root);
+               std::filesystem::path web_root,
+               uint16_t gossip_port = LanGossip::kDefaultPort);
 
     bool run();
 
 private:
     void handle_client(int client_fd);
+    void on_gossip_post(const Post& post);
     std::string build_feed_json();
     bool handle_new_post(const std::string& body, std::string& out_response_json);
 
@@ -27,6 +30,7 @@ private:
     std::filesystem::path web_root_;
     std::mutex store_mutex_;
     FeedStore store_;
+    LanGossip gossip_;
 };
 
 } // namespace bfsp

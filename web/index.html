@@ -5,54 +5,107 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BriansFreeSpeechPlace</title>
 <style>
-  :root { color-scheme: dark; --bg: #0b0e14; --card: #131823; --border: #252e42; --accent: #38bdf8; --ok: #34d399; --text: #e2e8f0; --muted: #94a3b8; }
+  :root { color-scheme: dark; --bg: #0b0e14; --card: #131823; --reply: #0f141e; --border: #252e42; --accent: #38bdf8; --ok: #34d399; --warn: #f59e0b; --text: #e2e8f0; --muted: #94a3b8; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; background: var(--bg); color: var(--text); }
-  .wrap { max-width: 740px; margin: 0 auto; padding: 24px 16px; }
-  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 24px 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 16px; }
   h1 { font-size: 1.25rem; margin: 0; letter-spacing: -0.02em; }
   .badge { font-size: 0.75rem; background: #1e293b; color: var(--accent); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); }
-  .keybox, .composer { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 16px; }
-  .keyline { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.78rem; color: var(--ok); word-break: break-all; }
-  textarea { width: 100%; box-sizing: border-box; background: #0b0e14; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font: inherit; margin-bottom: 10px; min-height: 84px; resize: vertical; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .keyline { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.76rem; color: var(--ok); word-break: break-all; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .tabs { display: flex; gap: 6px; }
+  .tab { background: #131823; color: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 0.8rem; cursor: pointer; }
+  .tab.active { background: #1e293b; color: var(--accent); border-color: var(--accent); }
+  .reply-banner { display: none; justify-content: space-between; align-items: center; background: #172033; border: 1px solid var(--accent); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 0.8rem; color: var(--accent); }
+  textarea { width: 100%; box-sizing: border-box; background: #0b0e14; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font: inherit; margin-bottom: 10px; min-height: 80px; resize: vertical; }
   .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  button { background: var(--accent); color: #082f49; font-weight: 600; border: none; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
+  button { background: var(--accent); color: #082f49; font-weight: 600; border: none; border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 0.82rem; }
   button.secondary { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+  button.mini { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 3px 8px; font-size: 0.72rem; }
+  button.mini.trusted { color: var(--warn); border-color: var(--warn); }
   .status { font-size: 0.8rem; color: var(--muted); }
   .post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
-  .meta { display: flex; justify-content: space-between; font-size: 0.76rem; color: var(--muted); margin-bottom: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
-  .sig { font-size: 0.7rem; color: var(--ok); font-family: ui-monospace, SFMono-Regular, monospace; margin-top: 8px; word-break: break-all; }
-  .content { white-space: pre-wrap; line-height: 1.48; font-size: 0.96rem; }
+  .post.trusted-card { border-left: 3px solid var(--warn); }
+  .replies { margin-top: 10px; padding-left: 14px; border-left: 2px solid #252e42; display: flex; flex-direction: column; gap: 8px; }
+  .reply-card { background: var(--reply); border: 1px solid #1e2638; border-radius: 8px; padding: 10px 12px; }
+  .meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--muted); margin-bottom: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .actions { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  .sig { font-size: 0.68rem; color: var(--ok); font-family: ui-monospace, SFMono-Regular, monospace; margin-left: auto; }
+  .content { white-space: pre-wrap; line-height: 1.48; font-size: 0.95rem; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>BriansFreeSpeechPlace</h1>
-    <span class="badge">Ed25519 Signed • .bdb + IGDC</span>
+    <span class="badge">Ed25519 • LAN Gossip • .bdb</span>
   </header>
 
-  <section class="keybox">
+  <section class="panel">
     <div class="keyline">
       <span id="pubkeyDisplay">Initializing Ed25519 identity...</span>
       <button id="rotateKey" class="secondary" type="button">New Keypair</button>
     </div>
   </section>
 
-  <section class="composer">
-    <textarea id="content" placeholder="Write a message — signed locally with Ed25519 before saving to data/feed.bdb..."></textarea>
+  <section class="panel">
+    <div id="replyBanner" class="reply-banner">
+      <span id="replyLabel">Replying to post</span>
+      <button id="cancelReply" class="mini" type="button">Cancel</button>
+    </div>
+    <textarea id="content" placeholder="Publish an Ed25519-signed post or threaded reply..."></textarea>
     <div class="row">
       <span id="status" class="status">Ready</span>
       <button id="publish">Sign &amp; Publish</button>
     </div>
   </section>
 
+  <div class="toolbar">
+    <div class="tabs">
+      <button class="tab active" data-filter="all">All Posts</button>
+      <button class="tab" data-filter="trusted">Trusted Only (<span id="trustCount">0</span>)</button>
+      <button class="tab" data-filter="muted">Muted (<span id="muteCount">0</span>)</button>
+    </div>
+    <button id="clearMuted" class="mini" type="button">Unmute All</button>
+  </div>
+
   <main id="feed"></main>
 </div>
-
 <script>
 const bufToHex = (buf) => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-
 let identity = null;
+let replyToId = '';
+let filterMode = 'all';
+let cachedPosts = [];
+
+const getSet = (k) => new Set(JSON.parse(localStorage.getItem(k) || '[]'));
+const saveSet = (k, s) => localStorage.setItem(k, JSON.stringify(Array.from(s)));
+
+function updateCounts() {
+  document.getElementById('trustCount').textContent = getSet('bfsp_trusted').size;
+  document.getElementById('muteCount').textContent = getSet('bfsp_muted').size;
+}
+
+function setReplyTarget(postId) {
+  replyToId = postId;
+  const banner = document.getElementById('replyBanner');
+  if (postId) {
+    document.getElementById('replyLabel').textContent = `Replying to ${postId}`;
+    banner.style.display = 'flex';
+    document.getElementById('content').focus();
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
+function toggleKeyInSet(storageKey, pubkey) {
+  const s = getSet(storageKey);
+  if (s.has(pubkey)) s.delete(pubkey); else s.add(pubkey);
+  saveSet(storageKey, s);
+  updateCounts();
+  renderFeed();
+}
 
 async function generateAndStoreKeypair() {
   const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
@@ -78,59 +131,131 @@ async function initIdentity() {
   await generateAndStoreKeypair();
 }
 
-async function loadFeed() {
-  const res = await fetch('/api/feed');
-  const data = await res.json();
+function buildPostNode(p, isReply, trustedSet, mutedSet) {
+  const isTrusted = trustedSet.has(p.author_pubkey);
+  const isMuted = mutedSet.has(p.author_pubkey);
+  const card = document.createElement('article');
+  card.className = isReply ? 'reply-card' : ('post' + (isTrusted ? ' trusted-card' : ''));
+
+  const dt = new Date(p.timestamp_utc * 1000).toLocaleString();
+  const shortKey = p.author_pubkey.length > 20 ? p.author_pubkey.slice(0, 10) + '...' + p.author_pubkey.slice(-8) : p.author_pubkey;
+  const trustLabel = isTrusted ? '★ Trusted' : '☆ Trust';
+  const muteLabel = isMuted ? 'Unmute' : 'Mute';
+
+  card.innerHTML = `
+    <div class="meta">
+      <span>${isTrusted ? '★ ' : ''}${p.post_id} • ${shortKey}</span>
+      <span>${dt}</span>
+    </div>
+    <div class="content"></div>
+    <div class="actions">
+      <button class="mini reply-btn" type="button">Reply</button>
+      <button class="mini trust-btn ${isTrusted ? 'trusted' : ''}" type="button">${trustLabel}</button>
+      <button class="mini mute-btn" type="button">${muteLabel}</button>
+      <span class="sig">✓ ${p.signature.slice(0, 20)}...</span>
+    </div>
+  `;
+  card.querySelector('.content').textContent = p.content;
+  card.querySelector('.reply-btn').onclick = () => setReplyTarget(p.reply_to_id || p.post_id);
+  card.querySelector('.trust-btn').onclick = () => toggleKeyInSet('bfsp_trusted', p.author_pubkey);
+  card.querySelector('.mute-btn').onclick = () => toggleKeyInSet('bfsp_muted', p.author_pubkey);
+  return card;
+}
+
+function renderFeed() {
   const feed = document.getElementById('feed');
   feed.innerHTML = '';
-  for (const p of data.posts) {
-    const el = document.createElement('article');
-    el.className = 'post';
-    const dt = new Date(p.timestamp_utc * 1000).toLocaleString();
-    const shortKey = p.author_pubkey.length > 24 ? p.author_pubkey.slice(0, 12) + '...' + p.author_pubkey.slice(-12) : p.author_pubkey;
-    el.innerHTML = `
-      <div class="meta"><span>${p.post_id} • ${shortKey}</span><span>${dt}</span></div>
-      <div class="content"></div>
-      <div class="sig">✓ Ed25519 sig: ${p.signature.slice(0, 32)}...</div>
-    `;
-    el.querySelector('.content').textContent = p.content;
-    feed.appendChild(el);
+  const trustedSet = getSet('bfsp_trusted');
+  const mutedSet = getSet('bfsp_muted');
+
+  const visible = cachedPosts.filter(p => {
+    const muted = mutedSet.has(p.author_pubkey);
+    if (filterMode === 'muted') return muted;
+    if (muted) return false;
+    if (filterMode === 'trusted') return trustedSet.has(p.author_pubkey);
+    return true;
+  });
+
+  const byId = new Map(visible.map(p => [p.post_id, p]));
+  const childrenMap = new Map();
+  const roots = [];
+
+  for (const p of visible) {
+    if (p.reply_to_id && byId.has(p.reply_to_id)) {
+      if (!childrenMap.has(p.reply_to_id)) childrenMap.set(p.reply_to_id, []);
+      childrenMap.get(p.reply_to_id).push(p);
+    } else {
+      roots.push(p);
+    }
+  }
+
+  for (const root of roots) {
+    const rootEl = buildPostNode(root, false, trustedSet, mutedSet);
+    const replies = (childrenMap.get(root.post_id) || []).slice().reverse();
+    if (replies.length > 0) {
+      const repliesBox = document.createElement('div');
+      repliesBox.className = 'replies';
+      for (const r of replies) {
+        repliesBox.appendChild(buildPostNode(r, true, trustedSet, mutedSet));
+      }
+      rootEl.appendChild(repliesBox);
+    }
+    feed.appendChild(rootEl);
   }
 }
 
-document.getElementById('rotateKey').addEventListener('click', generateAndStoreKeypair);
+async function loadFeed() {
+  const res = await fetch('/api/feed');
+  const data = await res.json();
+  cachedPosts = data.posts || [];
+  renderFeed();
+}
 
-document.getElementById('publish').addEventListener('click', async () => {
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    filterMode = btn.dataset.filter;
+    renderFeed();
+  };
+});
+
+document.getElementById('clearMuted').onclick = () => {
+  saveSet('bfsp_muted', new Set());
+  updateCounts();
+  renderFeed();
+};
+document.getElementById('cancelReply').onclick = () => setReplyTarget('');
+document.getElementById('rotateKey').onclick = generateAndStoreKeypair;
+
+document.getElementById('publish').onclick = async () => {
   const contentEl = document.getElementById('content');
   const statusEl = document.getElementById('status');
   const content = contentEl.value.trim();
   if (!content || !identity) return;
 
   statusEl.textContent = 'Signing with Ed25519...';
-  const canonical = `${identity.pubHex}\n\n${content}`;
+  const canonical = `${identity.pubHex}\n${replyToId}\n${content}`;
   const sigBuf = await crypto.subtle.sign({ name: 'Ed25519' }, identity.privateKey, new TextEncoder().encode(canonical));
   const signature = bufToHex(sigBuf);
 
   const res = await fetch('/api/post', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      author_pubkey: identity.pubHex,
-      reply_to_id: '',
-      content,
-      signature
-    })
+    body: JSON.stringify({ author_pubkey: identity.pubHex, reply_to_id: replyToId, content, signature })
   });
   const out = await res.json();
   if (out.ok) {
     contentEl.value = '';
-    statusEl.textContent = `Verified & saved ${out.post_id} (${out.compressed_bytes} B .bdb)`;
+    setReplyTarget('');
+    statusEl.textContent = `Verified, gossiped & saved ${out.post_id} (${out.compressed_bytes} B .bdb)`;
     await loadFeed();
   } else {
     statusEl.textContent = `Rejected: ${out.error || 'verification failed'}`;
   }
-});
+};
 
+updateCounts();
 initIdentity().then(loadFeed);
 </script>
 </body>
