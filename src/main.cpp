@@ -18,7 +18,12 @@ int main(int argc, char** argv) {
         port = static_cast<uint16_t>(std::atoi(argv[1]));
     }
 
-    bfsp::HttpServer server(port, "data/feed.bdb", "web");
+    std::string db_path = "data/feed.bdb";
+    if (argc > 2) {
+        db_path = argv[2];
+    }
+
+    bfsp::HttpServer server(port, db_path, "web");
     if (!server.run()) {
         std::cerr << "Failed to bind HTTP server on port " << port << "\n";
         return 1;

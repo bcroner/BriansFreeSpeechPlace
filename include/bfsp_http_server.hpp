@@ -18,6 +18,7 @@ public:
                uint16_t gossip_port = LanGossip::kDefaultPort);
 
     bool run();
+    std::size_t sync_from_peer(const std::string& peer_host, uint16_t peer_port);
 
 private:
     void handle_client(int client_fd);

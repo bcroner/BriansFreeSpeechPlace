@@ -98,7 +98,7 @@ HttpServer::HttpServer(uint16_t port,
     if (!BdbStorage::load_feed(bdb_path_, store_)) {
         const Ed25519Keypair genesis_kp = Crypto::generate_ed25519_keypair();
         const std::string genesis_content =
-            "Welcome to BriansFreeSpeechPlace — Ed25519 signed, LAN-gossiped & IGDC compressed.";
+            "Welcome to BriansFreeSpeechPlace — Ed25519 signed, TCP snapshot synced & IGDC compressed.";
         const std::string msg = Crypto::canonical_post_message(
             genesis_kp.public_key_hex, "", genesis_content);
         const std::string sig = Crypto::sign_ed25519(genesis_kp.private_key_hex, msg);
@@ -113,6 +113,87 @@ HttpServer::HttpServer(uint16_t port,
         });
         BdbStorage::save_feed(bdb_path_, store_.fetch_recent(1000));
     }
+}
+
+std::size_t HttpServer::sync_from_peer(const std::string& peer_host, uint16_t peer_port) {
+    int sock = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) return 0;
+
+    timeval tv{};
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(peer_port);
+    if (::inet_pton(AF_INET, peer_host.c_str(), &addr.sin_addr) != 1) {
+        ::close(sock);
+        return 0;
+    }
+
+    if (::connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        ::close(sock);
+        return 0;
+    }
+
+    const std::string req =
+        "GET /api/snapshot.bdb HTTP/1.1\r\nHost: " + peer_host + "\r\nConnection: close\r\n\r\n";
+    ::send(sock, req.data(), req.size(), 0);
+
+    std::string raw_resp;
+    char buf[4096];
+    ssize_t n = 0;
+    while ((n = ::recv(sock, buf, sizeof(buf), 0)) > 0) {
+        raw_resp.append(buf, static_cast<std::size_t>(n));
+    }
+    ::close(sock);
+
+    const std::size_t body_pos = raw_resp.find("\r\n\r\n");
+    if (body_pos == std::string::npos) return 0;
+    const std::string bdb_bytes = raw_resp.substr(body_pos + 4);
+    if (bdb_bytes.empty()) return 0;
+
+    const std::filesystem::path tmp_snap =
+        std::filesystem::temp_directory_path() / ("bfsp_snap_" + std::to_string(port_) + ".bdb");
+    {
+        std::ofstream ofs(tmp_snap, std::ios::binary | std::ios::trunc);
+        ofs.write(bdb_bytes.data(), static_cast<std::streamsize>(bdb_bytes.size()));
+    }
+
+    FeedStore peer_store;
+    const bool loaded = BdbStorage::load_feed(tmp_snap, peer_store);
+    std::error_code ec;
+    std::filesystem::remove(tmp_snap, ec);
+    if (!loaded) return 0;
+
+    std::size_t imported = 0;
+    std::lock_guard<std::mutex> lock(store_mutex_);
+    const auto existing = store_.fetch_recent(100000);
+    for (const auto& candidate : peer_store.fetch_recent(100000)) {
+        bool dup = false;
+        for (const auto& cur : existing) {
+            if (cur.signature == candidate.signature) { dup = true; break; }
+        }
+        if (dup) continue;
+
+        const std::string msg = Crypto::canonical_post_message(
+            candidate.author_pubkey, candidate.reply_to_id, candidate.content);
+        if (!Crypto::verify_ed25519(candidate.author_pubkey, msg, candidate.signature)) {
+            continue;
+        }
+        if (store_.append_post(candidate)) {
+            ++imported;
+        }
+    }
+
+    if (imported > 0) {
+        BdbStorage::save_feed(bdb_path_, store_.fetch_recent(100000));
+        std::cout << "[TCP Snapshot Sync] Imported " << imported
+                  << " verified posts from " << peer_host << ":" << peer_port << "\n";
+    }
+    return imported;
 }
 
 void HttpServer::on_gossip_post(const Post& post) {
@@ -243,6 +324,16 @@ void HttpServer::handle_client(int client_fd) {
         }
     } else if (method == "GET" && path == "/api/feed") {
         send_http(client_fd, 200, "OK", "application/json", build_feed_json());
+    } else if (method == "GET" && path == "/api/snapshot.bdb") {
+        std::lock_guard<std::mutex> lock(store_mutex_);
+        std::ifstream ifs(bdb_path_, std::ios::binary);
+        if (!ifs) {
+            send_http(client_fd, 404, "Not Found", "text/plain", "No snapshot");
+        } else {
+            std::ostringstream bin;
+            bin << ifs.rdbuf();
+            send_http(client_fd, 200, "OK", "application/octet-stream", bin.str());
+        }
     } else if (method == "POST" && path == "/api/post") {
         std::string resp_json;
         if (handle_new_post(body, resp_json)) {
@@ -258,7 +349,14 @@ void HttpServer::handle_client(int client_fd) {
 }
 
 bool HttpServer::run() {
-    gossip_.start([this](const Post& post) { on_gossip_post(post); });
+    gossip_.start(
+        [this](const Post& post) { on_gossip_post(post); },
+        port_,
+        [this](const std::string& peer_ip, uint16_t peer_port) {
+            std::thread([this, peer_ip, peer_port]() {
+                sync_from_peer(peer_ip, peer_port);
+            }).detach();
+        });
 
     int server_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (server_fd < 0) return false;
@@ -280,8 +378,12 @@ bool HttpServer::run() {
         return false;
     }
 
+    // Broadcast startup sync beacon to pull historical .bdb snapshots from LAN peers
+    gossip_.broadcast_sync_request(port_);
+
     std::cout << "BriansFreeSpeechPlace node live at http://127.0.0.1:" << port_ << "\n"
               << "  Feed API (bfsp://feed): http://127.0.0.1:" << port_ << "/api/feed\n"
+              << "  Snapshot (.bdb TCP):    http://127.0.0.1:" << port_ << "/api/snapshot.bdb\n"
               << "  LAN Gossip Multicast:   " << LanGossip::kMulticastGroup << ":" << LanGossip::kDefaultPort << "\n"
               << "  Archive:                " << bdb_path_ << " (Ed25519 verified)\n";
 

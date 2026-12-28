@@ -2,6 +2,7 @@
 #include "bfsp_gossip.hpp"
 #include "bfsp_crypto.hpp"
 #include <arpa/inet.h>
+#include <cstdlib>
 #include <cstring>
 #include <netinet/in.h>
 #include <sstream>
@@ -75,8 +76,7 @@ bool LanGossip::parse_packet(const std::string& raw, Post& out_post) {
     return true;
 }
 
-bool LanGossip::broadcast_post(const Post& post) {
-    const std::string payload = serialize_packet(post);
+bool LanGossip::send_raw_multicast(const std::string& payload) {
     if (payload.size() > 60000) return false;
 
     int sock = ::socket(AF_INET, SOCK_DGRAM, 0);
@@ -96,9 +96,21 @@ bool LanGossip::broadcast_post(const Post& post) {
     return sent == static_cast<ssize_t>(payload.size());
 }
 
-bool LanGossip::start(ReceiveCallback on_receive) {
+bool LanGossip::broadcast_post(const Post& post) {
+    return send_raw_multicast(serialize_packet(post));
+}
+
+bool LanGossip::broadcast_sync_request(uint16_t requester_http_port) {
+    return send_raw_multicast("BFSP_SYNC_REQ|" + std::to_string(requester_http_port));
+}
+
+bool LanGossip::start(ReceiveCallback on_receive,
+                      uint16_t local_http_port,
+                      SyncPeerCallback on_sync_peer) {
     if (running_.load()) return true;
     callback_ = std::move(on_receive);
+    local_http_port_ = local_http_port;
+    sync_callback_ = std::move(on_sync_peer);
 
     recv_fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (recv_fd_ < 0) return false;
@@ -149,11 +161,35 @@ void LanGossip::stop() {
 void LanGossip::listen_loop() {
     char buf[65535];
     while (running_.load()) {
-        ssize_t n = ::recvfrom(recv_fd_, buf, sizeof(buf), 0, nullptr, nullptr);
+        sockaddr_in sender{};
+        socklen_t sender_len = sizeof(sender);
+        ssize_t n = ::recvfrom(recv_fd_, buf, sizeof(buf), 0,
+                               reinterpret_cast<sockaddr*>(&sender), &sender_len);
         if (n <= 0) continue;
 
+        std::string pkt(buf, static_cast<std::size_t>(n));
+        char ip_buf[INET_ADDRSTRLEN]{};
+        ::inet_ntop(AF_INET, &sender.sin_addr, ip_buf, sizeof(ip_buf));
+        const std::string sender_ip = ip_buf;
+
+        if (pkt.rfind("BFSP_SYNC_REQ|", 0) == 0) {
+            uint16_t req_port = static_cast<uint16_t>(std::atoi(pkt.substr(14).c_str()));
+            if (req_port != local_http_port_) {
+                send_raw_multicast("BFSP_SYNC_ACK|" + std::to_string(local_http_port_));
+            }
+            continue;
+        }
+
+        if (pkt.rfind("BFSP_SYNC_ACK|", 0) == 0) {
+            uint16_t peer_port = static_cast<uint16_t>(std::atoi(pkt.substr(14).c_str()));
+            if (peer_port != 0 && peer_port != local_http_port_ && sync_callback_) {
+                sync_callback_(sender_ip, peer_port);
+            }
+            continue;
+        }
+
         Post incoming;
-        if (parse_packet(std::string(buf, static_cast<std::size_t>(n)), incoming)) {
+        if (parse_packet(pkt, incoming)) {
             if (callback_) callback_(incoming);
         }
     }
