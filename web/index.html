@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BriansFreeSpeechPlace</title>
+<style>
+  :root { color-scheme: dark; --bg: #0b0e14; --card: #131823; --border: #252e42; --accent: #38bdf8; --ok: #34d399; --text: #e2e8f0; --muted: #94a3b8; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; background: var(--bg); color: var(--text); }
+  .wrap { max-width: 740px; margin: 0 auto; padding: 24px 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 14px; margin-bottom: 20px; }
+  h1 { font-size: 1.25rem; margin: 0; letter-spacing: -0.02em; }
+  .badge { font-size: 0.75rem; background: #1e293b; color: var(--accent); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); }
+  .keybox, .composer { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 16px; }
+  .keyline { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.78rem; color: var(--ok); word-break: break-all; }
+  textarea { width: 100%; box-sizing: border-box; background: #0b0e14; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font: inherit; margin-bottom: 10px; min-height: 84px; resize: vertical; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  button { background: var(--accent); color: #082f49; font-weight: 600; border: none; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
+  button.secondary { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+  .status { font-size: 0.8rem; color: var(--muted); }
+  .post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .meta { display: flex; justify-content: space-between; font-size: 0.76rem; color: var(--muted); margin-bottom: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .sig { font-size: 0.7rem; color: var(--ok); font-family: ui-monospace, SFMono-Regular, monospace; margin-top: 8px; word-break: break-all; }
+  .content { white-space: pre-wrap; line-height: 1.48; font-size: 0.96rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>BriansFreeSpeechPlace</h1>
+    <span class="badge">Ed25519 Signed • .bdb + IGDC</span>
+  </header>
+
+  <section class="keybox">
+    <div class="keyline">
+      <span id="pubkeyDisplay">Initializing Ed25519 identity...</span>
+      <button id="rotateKey" class="secondary" type="button">New Keypair</button>
+    </div>
+  </section>
+
+  <section class="composer">
+    <textarea id="content" placeholder="Write a message — signed locally with Ed25519 before saving to data/feed.bdb..."></textarea>
+    <div class="row">
+      <span id="status" class="status">Ready</span>
+      <button id="publish">Sign &amp; Publish</button>
+    </div>
+  </section>
+
+  <main id="feed"></main>
+</div>
+
+<script>
+const bufToHex = (buf) => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+
+let identity = null;
+
+async function generateAndStoreKeypair() {
+  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const rawPub = await crypto.subtle.exportKey('raw', kp.publicKey);
+  const jwkPriv = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const pubHex = bufToHex(rawPub);
+  localStorage.setItem('bfsp_ed25519_jwk', JSON.stringify({ pubHex, jwkPriv }));
+  identity = { pubHex, privateKey: kp.privateKey };
+  document.getElementById('pubkeyDisplay').textContent = `Ed25519 PubKey: ${pubHex}`;
+}
+
+async function initIdentity() {
+  const saved = localStorage.getItem('bfsp_ed25519_jwk');
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      const privateKey = await crypto.subtle.importKey('jwk', parsed.jwkPriv, { name: 'Ed25519' }, true, ['sign']);
+      identity = { pubHex: parsed.pubHex, privateKey };
+      document.getElementById('pubkeyDisplay').textContent = `Ed25519 PubKey: ${parsed.pubHex}`;
+      return;
+    } catch (_) {}
+  }
+  await generateAndStoreKeypair();
+}
+
+async function loadFeed() {
+  const res = await fetch('/api/feed');
+  const data = await res.json();
+  const feed = document.getElementById('feed');
+  feed.innerHTML = '';
+  for (const p of data.posts) {
+    const el = document.createElement('article');
+    el.className = 'post';
+    const dt = new Date(p.timestamp_utc * 1000).toLocaleString();
+    const shortKey = p.author_pubkey.length > 24 ? p.author_pubkey.slice(0, 12) + '...' + p.author_pubkey.slice(-12) : p.author_pubkey;
+    el.innerHTML = `
+      <div class="meta"><span>${p.post_id} • ${shortKey}</span><span>${dt}</span></div>
+      <div class="content"></div>
+      <div class="sig">✓ Ed25519 sig: ${p.signature.slice(0, 32)}...</div>
+    `;
+    el.querySelector('.content').textContent = p.content;
+    feed.appendChild(el);
+  }
+}
+
+document.getElementById('rotateKey').addEventListener('click', generateAndStoreKeypair);
+
+document.getElementById('publish').addEventListener('click', async () => {
+  const contentEl = document.getElementById('content');
+  const statusEl = document.getElementById('status');
+  const content = contentEl.value.trim();
+  if (!content || !identity) return;
+
+  statusEl.textContent = 'Signing with Ed25519...';
+  const canonical = `${identity.pubHex}\n\n${content}`;
+  const sigBuf = await crypto.subtle.sign({ name: 'Ed25519' }, identity.privateKey, new TextEncoder().encode(canonical));
+  const signature = bufToHex(sigBuf);
+
+  const res = await fetch('/api/post', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      author_pubkey: identity.pubHex,
+      reply_to_id: '',
+      content,
+      signature
+    })
+  });
+  const out = await res.json();
+  if (out.ok) {
+    contentEl.value = '';
+    statusEl.textContent = `Verified & saved ${out.post_id} (${out.compressed_bytes} B .bdb)`;
+    await loadFeed();
+  } else {
+    statusEl.textContent = `Rejected: ${out.error || 'verification failed'}`;
+  }
+});
+
+initIdentity().then(loadFeed);
+</script>
+</body>
+</html>
